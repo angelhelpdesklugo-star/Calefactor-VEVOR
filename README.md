@@ -380,6 +380,12 @@ clave `api_encryption_key_1` (unidad 2: `api_encryption_key_2`). Las entidades
 aparecen automáticamente. Con `api: reboot_timeout: 0s` el ESP32 no se reinicia
 aunque no haya ningún cliente de HA conectado.
 
+> **Interfaz móvil (`web/app.js`):** la página es propia, en español, con botones
+> grandes y una lista de actividad. Sustituye a la interfaz estándar de
+> `web_server` v3 y no necesita Internet. La actividad se guarda en cada móvil y
+> solo recoge lo ocurrido con la página abierta. El registro técnico se consulta
+> con `esphome logs`.
+
 ### Paso 6 — Probar telemetría y comandos
 
 Hazlo primero en banco o en lugar ventilado y con el calefactor alimentado
