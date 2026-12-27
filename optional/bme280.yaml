@@ -1,0 +1,59 @@
+# =============================================================================
+#  Paquete opcional: sensor de temperatura, humedad y presión BME280 (I2C)
+# -----------------------------------------------------------------------------
+#  Conexiones (ESP32-WROOM-32D DevKit, 30 pines):
+#    BME280 VIN -> 3V3
+#    BME280 GND -> GND
+#    BME280 SDA -> GPIO21
+#    BME280 SCL -> GPIO22
+#
+#  Activación: añade estas dos líneas al principio de vevor-heater-1.yaml
+#  (y de vevor-heater-2.yaml si corresponde), a nivel raíz del YAML:
+#
+#    packages:
+#      bme280: !include optional/bme280.yaml
+#
+#  Dirección I2C: 0x76 en la mayoría de módulos GY-BME280/CJMCU-280; si tu
+#  módulo usa 0x77 (SDO a 3V3), cambia `address:`.
+#  No incluyas SHT31 y BME280 a la vez si ambos van en el mismo bus I2C:
+#  cada paquete declara su propio bloque `i2c:`.
+# =============================================================================
+
+i2c:
+  sda: GPIO21
+  scl: GPIO22
+  scan: true
+  id: i2c_bus
+
+sensor:
+  - platform: bme280_i2c
+    i2c_id: i2c_bus
+    address: 0x76
+    update_interval: 30s
+    temperature:
+      id: ext_temperature
+      name: "Temperatura ambiente (BME280)"
+      icon: "mdi:thermometer"
+      unit_of_measurement: "°C"
+      device_class: temperature
+      state_class: measurement
+      accuracy_decimals: 2
+      oversampling: 16x
+    humidity:
+      id: ext_humidity
+      name: "Humedad ambiente (BME280)"
+      icon: "mdi:water-percent"
+      unit_of_measurement: "%"
+      device_class: humidity
+      state_class: measurement
+      accuracy_decimals: 1
+      oversampling: 16x
+    pressure:
+      id: ext_pressure
+      name: "Presión atmosférica (BME280)"
+      icon: "mdi:gauge"
+      unit_of_measurement: "hPa"
+      device_class: atmospheric_pressure
+      state_class: measurement
+      accuracy_decimals: 1
+      oversampling: 16x

@@ -1,0 +1,45 @@
+# =============================================================================
+#  Paquete opcional: sensor de temperatura y humedad SHT31 / SHT3x (I2C)
+# -----------------------------------------------------------------------------
+#  Conexiones (ESP32-WROOM-32D DevKit, 30 pines):
+#    SHT31 VIN  -> 3V3
+#    SHT31 GND  -> GND
+#    SHT31 SDA  -> GPIO21
+#    SHT31 SCL  -> GPIO22
+#
+#  Activación: añade estas dos líneas al principio de vevor-heater-1.yaml
+#  (y de vevor-heater-2.yaml si corresponde), a nivel raíz del YAML:
+#
+#    packages:
+#      sht31: !include optional/sht31.yaml
+#
+#  Solo incluimos un sensor I2C por configuración para no repetir el bus `i2c:`.
+# =============================================================================
+
+i2c:
+  sda: GPIO21
+  scl: GPIO22
+  scan: true
+  id: i2c_bus
+
+sensor:
+  - platform: sht3xd
+    i2c_id: i2c_bus
+    address: 0x44
+    update_interval: 30s
+    temperature:
+      id: ext_temperature
+      name: "Temperatura ambiente (SHT31)"
+      icon: "mdi:thermometer"
+      unit_of_measurement: "°C"
+      device_class: temperature
+      state_class: measurement
+      accuracy_decimals: 2
+    humidity:
+      id: ext_humidity
+      name: "Humedad ambiente (SHT31)"
+      icon: "mdi:water-percent"
+      unit_of_measurement: "%"
+      device_class: humidity
+      state_class: measurement
+      accuracy_decimals: 1

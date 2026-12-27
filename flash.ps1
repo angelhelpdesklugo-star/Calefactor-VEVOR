@@ -31,7 +31,12 @@ if (-not $env:ESPHOME_ESP_IDF_PREFIX) {
     $env:ESPHOME_ESP_IDF_PREFIX = 'C:\ESPHome\idf'
 }
 
-$esphome = '.\.venv\Scripts\esphome.exe'
+$esphome = Join-Path $PSScriptRoot '.venv\Scripts\esphome.exe'
+if (-not (Test-Path -LiteralPath $esphome)) {
+    # Permite ejecutar este script desde una copia del proyecto (p. ej. un
+    # clon o subcarpeta) usando el .venv de la carpeta padre.
+    $esphome = Join-Path $PSScriptRoot '..\.venv\Scripts\esphome.exe'
+}
 if (-not (Test-Path -LiteralPath $esphome)) {
     throw 'No existe .venv. Ejecuta primero:  .\install.ps1'
 }

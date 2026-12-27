@@ -1,0 +1,32 @@
+# =============================================================================
+#  Paquete opcional: publicación por MQTT (sin Home Assistant)
+# -----------------------------------------------------------------------------
+#  Activación: añade estas dos líneas al principio de vevor-heater-1.yaml
+#  (y de vevor-heater-2.yaml), a nivel raíz del YAML:
+#
+#    packages:
+#      mqtt: !include optional/mqtt.yaml
+#
+#  Rellena mqtt_broker, mqtt_username y mqtt_password en secrets.yaml.
+#  Si tu broker no usa autenticación, borra las líneas username/password.
+#
+#  Todos los sensores, controles y diagnósticos se publican automáticamente:
+#    - Estado JSON:   <name>/debug  (topic de depuración de ESPHome)
+#    - Descubrimiento: homeassistant/...  (para Home Assistant MQTT)
+#    - Disponibilidad: <name>/status  (online / offline)
+# =============================================================================
+
+mqtt:
+  broker: !secret mqtt_broker
+  port: 1883
+  username: !secret mqtt_username
+  password: !secret mqtt_password
+  discovery: true
+  discovery_prefix: homeassistant
+  topic_prefix: ${name}
+  birth_message:
+    topic: "${name}/status"
+    payload: "online"
+  will_message:
+    topic: "${name}/status"
+    payload: "offline"
