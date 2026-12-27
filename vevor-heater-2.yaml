@@ -71,13 +71,17 @@ ota:
     encryption:
 
 # Interfaz web local (versión 3), sin dependencias de Home Assistant.
-# `local: true` incrusta la interfaz en el firmware (funciona sin Internet);
+# `js_include` incrusta la interfaz en el firmware (funciona sin Internet);
 # `auth` con digest protege el acceso y `ota: false` desactiva la subida de
 # firmware por HTTP sin cifrar (las OTA van por el componente `ota:` cifrado).
 web_server:
   port: 80
   version: 3
-  local: true
+  # Interfaz propia en español para móvil (web/app.js), sin Internet.
+  js_include: web/app.js
+  js_url: ""
+  # El registro técnico no se envía al navegador (sigue en `esphome logs`).
+  log: false
   ota: false
   auth:
     username: admin
