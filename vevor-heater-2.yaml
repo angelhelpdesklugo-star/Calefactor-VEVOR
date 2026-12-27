@@ -1,0 +1,656 @@
+# =============================================================================
+#  Calefactor diésel VEVOR por BLE -> ESP32-WROOM-32D  (ESPHome)
+#  Unidad 2
+# -----------------------------------------------------------------------------
+#  - Sustituye el calefactor por el ESP32: el módulo hace de cliente BLE y el
+#    teléfono (app Caseto / AirHeaterBLE) deja de poder conectarse a la vez.
+#  - Interfaz web local servida por el propio ESP32: http://<ip-o-host>.local
+#  - Telemetría en tiempo real, encendido/apagado, modo Nivel/Termostato,
+#    nivel 1-10 y temperatura objetivo 8-36 °C.
+#  - Reconexión automática de WiFi y BLE, y detección automática de las
+#    variantes de protocolo AA55/AA66 (clásico, cifrado XOR y 48 bytes).
+#
+#  Antes de compilar:
+#    1) Edita `secrets.yaml` (WiFi, MAC del calefactor, claves).
+#    2) Ajusta las sustituciones de abajo (nombre, PIN, zona horaria).
+#    Guía completa: README.md
+# =============================================================================
+
+substitutions:
+  # Nombre técnico (sin espacios, minúsculas): hostname, entidad ESPHome, OTA...
+  name: "vevor-heater-2"
+  # Nombre visible en la interfaz web y en Home Assistant
+  friendly_name: "Calefactor VEVOR 2"
+  # Zona horaria IANA (solo se usa para el botón "Sincronizar hora")
+  timezone: "Europe/Madrid"
+  # PIN configurado en la app del calefactor (por defecto 1234)
+  heater_pin: "1234"
+  # Nombre de la red WiFi de emergencia (modo punto de acceso)
+  ap_ssid: "Vevor-Heater-2"
+  # UUIDs GATT habituales de la familia VEVOR / AirHeaterBLE
+  service_uuid: "0000ffe0-0000-1000-8000-00805f9b34fb"
+  characteristic_uuid: "0000ffe1-0000-1000-8000-00805f9b34fb"
+  # Antigüedad máxima (ms) de la última trama para considerar la telemetría "al día"
+  stale_ms: "30000"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  includes:
+    - vevor_heater.h
+  on_boot:
+    priority: -100
+    then:
+      - text_sensor.template.publish:
+          id: heater_protocol
+          state: "Detectando…"
+      - text_sensor.template.publish:
+          id: heater_ble_state
+          state: "Iniciando"
+
+esp32:
+  board: esp32dev          # ESP32-WROOM-32D genérico (30 pines, 4 MB flash)
+  framework:
+    type: esp-idf
+
+# Registro por USB serie (115200 baudios). Para depurar pon level: DEBUG.
+logger:
+  level: INFO
+
+# API nativa para Home Assistant (opcional). reboot_timeout: 0s evita que el
+# ESP32 se reinicie cada 15 min cuando no hay ningún cliente de HA conectado.
+api:
+  encryption:
+    key: !secret api_encryption_key_2
+  reboot_timeout: 0s
+
+# Actualización inalámbrica (OTA) una vez flasheado por USB.
+# Usa la misma clave cifrada que la API nativa (recomendado por ESPHome).
+ota:
+  - platform: esphome
+    encryption:
+
+# Interfaz web local (versión 3), sin dependencias de Home Assistant.
+# `local: true` incrusta la interfaz en el firmware (funciona sin Internet);
+# `auth` con digest protege el acceso y `ota: false` desactiva la subida de
+# firmware por HTTP sin cifrar (las OTA van por el componente `ota:` cifrado).
+web_server:
+  port: 80
+  version: 3
+  local: true
+  ota: false
+  auth:
+    username: admin
+    password: !secret web_password
+    type: digest
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+  # Red de emergencia si no hay conexión WiFi (portal cautivo)
+  ap:
+    ssid: "${ap_ssid}"
+    password: !secret ap_password
+
+captive_portal:
+
+# Hora actual vía NTP (necesaria solo para "Sincronizar hora" y para HA)
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: ${timezone}
+
+# El escáner BLE es obligatorio para que ble_client pueda conectar.
+# Además, si el calefactor aún no está conectado, registra cada 5 s el anuncio
+# BLE de cualquier dispositivo con nombre parecido a un calefactor, para poder
+# localizar su MAC desde los logs (útil si el móvil es iOS y no muestra la MAC).
+esp32_ble_tracker:
+  # Escaneo con ciclo de trabajo bajo (30 ms de 320 ms = 9 %): deja aire a la
+  # WiFi compartida en el mismo radio y evita que los intentos de conexión BLE
+  # se interfieran entre si. Con el 100 % por defecto el WiFi casi se ahoga
+  # mientras el calefactor no responde a los intentos de conexión.
+  scan_parameters:
+    interval: 320ms
+    window: 30ms
+    active: true
+  on_ble_advertise:
+    - then:
+        - lambda: |-
+            static uint32_t last_scan_log = 0;
+            if (id(heater_ble_connected) || (millis() - last_scan_log) < 5000) return;
+            const std::string nombre = x.get_name();
+            if (nombre.find("BYD-") == std::string::npos &&
+                nombre.find("AirHeater") == std::string::npos &&
+                nombre.find("Heater") == std::string::npos &&
+                nombre.find("VEVOR") == std::string::npos &&
+                nombre.find("Vevor") == std::string::npos &&
+                nombre.find("Caseto") == std::string::npos) return;
+            char mac[18];
+            x.address_str_to(mac);
+            last_scan_log = millis();
+            ESP_LOGI("ble_scan", "Anuncio BLE: nombre=\"%s\" MAC=%s RSSI=%d dBm", nombre.c_str(), mac, x.get_rssi());
+
+ble_client:
+  - mac_address: !secret heater_mac_2
+    id: heater_ble
+    auto_connect: true
+    on_connect:
+      - lambda: |-
+          id(heater_ble_connected) = true;
+          id(heater_has_frame) = false;
+          id(heater_last_frame_ms) = 0;
+      - binary_sensor.template.publish:
+          id: heater_ble_link
+          state: ON
+      - text_sensor.template.publish:
+          id: heater_ble_state
+          state: "Conectado"
+      - logger.log: "BLE conectado al calefactor; primera encuesta en breve"
+      - delay: 750ms
+      - script.execute: heater_poll
+    on_disconnect:
+      - lambda: |-
+          id(heater_ble_connected) = false;
+      - binary_sensor.template.publish:
+          id: heater_ble_link
+          state: OFF
+      - binary_sensor.template.publish:
+          id: heater_online
+          state: OFF
+      - text_sensor.template.publish:
+          id: heater_ble_state
+          state: "Desconectado (reconectando…)"
+      # Evita mostrar datos antiguos como si fueran actuales: el estado de
+      # marcha pasa a indicar que no hay enlace BLE.
+      - text_sensor.template.publish:
+          id: heater_run_status
+          state: "Sin conexión"
+      - logger.log: "BLE desconectado; ESPHome reintentará la conexión automáticamente"
+
+globals:
+  # PIN numérico del calefactor (0-9999)
+  - id: heater_pin
+    type: int
+    initial_value: "${heater_pin}"
+  # Estado de la conexión BLE (actualizado en on_connect / on_disconnect)
+  - id: heater_ble_connected
+    type: bool
+    initial_value: "false"
+  # Último estado de encendido conocido según la última trama válida; se usa
+  # para devolver el interruptor a su estado real si una orden no se envía.
+  - id: heater_last_power
+    type: bool
+    initial_value: "false"
+  # ¿Se ha recibido alguna trama válida desde la última conexión?
+  - id: heater_has_frame
+    type: bool
+    initial_value: "false"
+  # Marca de tiempo (millis) de la última trama válida
+  - id: heater_last_frame_ms
+    type: uint32_t
+    initial_value: "0"
+  # Protocolo detectado (0=desconocido, 1..6 = variantes AA55/AA66)
+  - id: heater_protocol_id
+    type: int
+    initial_value: "0"
+  # Modo según la última telemetría (1=Nivel, 2=Termostato, 0=otro/desconocido)
+  - id: heater_mode_code
+    type: int
+    initial_value: "0"
+  # Unidad de temperatura que usa el calefactor (0=°C, 1=°F; solo tramas de 48 B)
+  - id: heater_temp_unit
+    type: int
+    initial_value: "0"
+
+# -----------------------------------------------------------------------------
+#  Automatizaciones periódicas
+# -----------------------------------------------------------------------------
+interval:
+  # Encuesta de estado cada 10 s (mantiene la telemetría al día)
+  - interval: 10s
+    then:
+      - script.execute: heater_poll
+  # Vigila si la telemetría sigue fresca (cada 5 s)
+  - interval: 5s
+    then:
+      - lambda: |-
+          const uint32_t age = millis() - id(heater_last_frame_ms);
+          const bool online = id(heater_ble_connected) && id(heater_has_frame) && (age <= ${stale_ms});
+          if (id(heater_online).state != online) {
+            id(heater_online).publish_state(online);
+          }
+
+# -----------------------------------------------------------------------------
+#  Scripts de comando (no bloquean el bucle principal)
+# -----------------------------------------------------------------------------
+script:
+  # Solicita el estado completo del calefactor (comando 0x01)
+  - id: heater_poll
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: "return id(heater_ble_connected);"
+          then:
+            - ble_client.ble_write:
+                id: heater_ble
+                service_uuid: ${service_uuid}
+                characteristic_uuid: ${characteristic_uuid}
+                value: !lambda |-
+                  return vevor::build_command(vevor::CMD_GET_STATUS, 0, id(heater_pin));
+
+  # Enciende (power_value=1) o apaga (power_value=0): comando 0x03
+  - id: heater_set_power
+    mode: restart
+    parameters:
+      power_value: int
+    then:
+      - if:
+          condition:
+            lambda: "return id(heater_ble_connected);"
+          then:
+            - ble_client.ble_write:
+                id: heater_ble
+                service_uuid: ${service_uuid}
+                characteristic_uuid: ${characteristic_uuid}
+                value: !lambda |-
+                  return vevor::build_command(vevor::CMD_SET_POWER, static_cast<uint16_t>(power_value), id(heater_pin));
+            # Confirmación: refresca el estado 1 s después de la orden para que
+            # la web muestre el estado real sin esperar a la encuesta de 10 s.
+            - delay: 1s
+            - script.execute: heater_poll
+          else:
+            # La orden no salió (BLE caído): devuelve el interruptor al último
+            # estado real conocido para no dejarlo en ON engañosamente.
+            - if:
+                condition:
+                  lambda: "return id(heater_last_power);"
+                then:
+                  - switch.template.publish:
+                      id: heater_power_switch
+                      state: ON
+                else:
+                  - switch.template.publish:
+                      id: heater_power_switch
+                      state: OFF
+            - logger.log: "Encendido/apagado no enviado: BLE desconectado"
+
+  # Cambia el modo: 1 = Nivel, 2 = Termostato (comando 0x02)
+  - id: heater_set_mode
+    mode: restart
+    parameters:
+      mode_value: int
+    then:
+      - if:
+          condition:
+            lambda: "return id(heater_ble_connected);"
+          then:
+            - ble_client.ble_write:
+                id: heater_ble
+                service_uuid: ${service_uuid}
+                characteristic_uuid: ${characteristic_uuid}
+                value: !lambda |-
+                  return vevor::build_command(vevor::CMD_SET_MODE, static_cast<uint16_t>(mode_value), id(heater_pin));
+          else:
+            - logger.log: "Cambio de modo no enviado: BLE desconectado"
+
+  # Ajusta el nivel (kind=1, value=1..10) o la temperatura (kind=2, value=8..36 °C).
+  # Si el calefactor está en otro modo, primero envía el cambio de modo y espera
+  # 700 ms (a la espera de que el calefactor procese el modo) antes del comando 0x04.
+  # mode: restart hace que un ajuste nuevo cancele el anterior si aún está esperando.
+  - id: heater_set_number
+    mode: restart
+    parameters:
+      kind: int
+      value: int
+    then:
+      - if:
+          condition:
+            lambda: "return id(heater_ble_connected);"
+          then:
+            - if:
+                condition:
+                  lambda: "return id(heater_mode_code) != kind;"
+                then:
+                  - ble_client.ble_write:
+                      id: heater_ble
+                      service_uuid: ${service_uuid}
+                      characteristic_uuid: ${characteristic_uuid}
+                      value: !lambda |-
+                        return vevor::build_command(vevor::CMD_SET_MODE, static_cast<uint16_t>(kind), id(heater_pin));
+                  - delay: 700ms
+            - if:
+                condition:
+                  lambda: "return id(heater_ble_connected);"
+                then:
+                  - ble_client.ble_write:
+                      id: heater_ble
+                      service_uuid: ${service_uuid}
+                      characteristic_uuid: ${characteristic_uuid}
+                      value: !lambda |-
+                        int raw = value;
+                        if (kind == 2) {
+                          raw = std::max(8, std::min(36, raw));
+                          // Algunos firmwares AA66 de 48 bytes trabajan internamente en °F
+                          if (id(heater_temp_unit) == 1) {
+                            raw = static_cast<int>(lroundf(raw * 9.0f / 5.0f + 32.0f));
+                          }
+                        } else {
+                          raw = std::max(1, std::min(10, raw));
+                        }
+                        return vevor::build_command(vevor::CMD_SET_PARAMETER, static_cast<uint16_t>(raw), id(heater_pin));
+          else:
+            - logger.log: "Ajuste no enviado: BLE desconectado"
+
+  # Sincroniza el reloj del calefactor (comando 0x0A, minutos desde medianoche).
+  # Solo se envía en calefactores con protocolo de 48 bytes, que son los que
+  # documentan este comando; en los clásicos se ignora.
+  - id: heater_sync_time
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: "return id(heater_ble_connected);"
+          then:
+            - if:
+                condition:
+                  lambda: "return id(heater_protocol_id) >= 3;"
+                then:
+                  - if:
+                      condition:
+                        lambda: "return id(sntp_time).now().is_valid();"
+                      then:
+                        - ble_client.ble_write:
+                            id: heater_ble
+                            service_uuid: ${service_uuid}
+                            characteristic_uuid: ${characteristic_uuid}
+                            value: !lambda |-
+                              auto t = id(sntp_time).now();
+                              const uint16_t minutes = static_cast<uint16_t>(t.hour * 60 + t.minute);
+                              return vevor::build_command(vevor::CMD_SET_CURRENT_TIME, minutes, id(heater_pin));
+                      else:
+                        - logger.log: "Hora no disponible todavía: SNTP aún sin sincronizar"
+                else:
+                  - logger.log: "Sincronizar hora solo aplica a protocolos de 48 bytes (AA55/AA66 cifrado o 48B)"
+          else:
+            - logger.log: "Sincronizar hora no enviada: BLE desconectado"
+
+# -----------------------------------------------------------------------------
+#  Controles
+# -----------------------------------------------------------------------------
+switch:
+  - platform: template
+    id: heater_power_switch
+    name: "Encendido"
+    icon: "mdi:radiator"
+    optimistic: true
+    # No restaurar estado al arrancar: el estado real lo publica la telemetría,
+    # y así nunca se dispara turn_off_action durante el arranque.
+    restore_mode: DISABLED
+    turn_on_action:
+      - script.execute:
+          id: heater_set_power
+          power_value: 1
+    turn_off_action:
+      - script.execute:
+          id: heater_set_power
+          power_value: 0
+
+select:
+  - platform: template
+    id: heater_mode_select
+    name: "Modo"
+    icon: "mdi:swap-horizontal"
+    options:
+      - "Nivel"
+      - "Termostato"
+    initial_option: "Nivel"
+    optimistic: true
+    set_action:
+      - script.execute:
+          id: heater_set_mode
+          mode_value: !lambda |-
+            return (x == "Termostato") ? 2 : 1;
+
+number:
+  - platform: template
+    id: heater_level_number
+    name: "Nivel"
+    icon: "mdi:knob"
+    min_value: 1
+    max_value: 10
+    step: 1
+    mode: slider
+    optimistic: true
+    set_action:
+      - script.execute:
+          id: heater_set_number
+          kind: 1
+          value: !lambda "return static_cast<int>(lroundf(x));"
+
+  - platform: template
+    id: heater_temp_number
+    name: "Temperatura objetivo"
+    icon: "mdi:thermometer"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    min_value: 8
+    max_value: 36
+    step: 1
+    mode: box
+    optimistic: true
+    set_action:
+      - script.execute:
+          id: heater_set_number
+          kind: 2
+          value: !lambda "return static_cast<int>(lroundf(x));"
+
+button:
+  - platform: template
+    id: heater_sync_time_button
+    name: "Sincronizar hora"
+    icon: "mdi:clock-check-outline"
+    on_press:
+      - script.execute: heater_sync_time
+
+  - platform: template
+    id: heater_poll_now_button
+    name: "Consultar estado ahora"
+    icon: "mdi:refresh"
+    entity_category: diagnostic
+    on_press:
+      - script.execute: heater_poll
+
+# -----------------------------------------------------------------------------
+#  Telemetría
+# -----------------------------------------------------------------------------
+sensor:
+  # Este sensor "escucha" las notificaciones BLE de la característica FFE1.
+  # Toda la telemetría se publica desde su lambda (internal: no ocupa entidad).
+  - platform: ble_client
+    type: characteristic
+    id: heater_ble_raw
+    ble_client_id: heater_ble
+    service_uuid: ${service_uuid}
+    characteristic_uuid: ${characteristic_uuid}
+    internal: true
+    notify: true
+    # Sin lecturas periódicas: la telemetría llega por notificaciones y por la
+    # encuesta cada 10 s (heater_poll). El polling por defecto (60 s) hacía una
+    # lectura GATT a la que el calefactor contestaba con una trama corta de
+    # 13 bytes "AA 55 01 ..." que llenaba el log de avisos.
+    update_interval: never
+    lambda: |-
+      const std::string raw_hex = vevor::to_hex(x);
+      id(heater_last_frame).publish_state(raw_hex);
+
+      vevor::Status st;
+      if (!vevor::parse_frame(x, st)) {
+        ESP_LOGW("vevor", "Notificación no reconocida (%u bytes): %s",
+                 static_cast<unsigned>(x.size()), raw_hex.c_str());
+        return 0.0f;
+      }
+
+      id(heater_last_frame_ms) = millis();
+      id(heater_has_frame) = true;
+      id(heater_last_power) = st.power;
+
+      if (static_cast<int>(st.protocol) != id(heater_protocol_id)) {
+        id(heater_protocol_id) = static_cast<int>(st.protocol);
+        id(heater_protocol).publish_state(vevor::protocol_name(st.protocol));
+        ESP_LOGI("vevor", "Protocolo detectado: %s", vevor::protocol_name(st.protocol));
+      }
+      ESP_LOGD("vevor", "Trama válida (%u bytes): %s", static_cast<unsigned>(x.size()), raw_hex.c_str());
+
+      // --- Estado y telemetría básica ---
+      id(heater_power_bin).publish_state(st.power);
+      id(heater_power_switch).publish_state(st.power);
+      id(heater_run_status).publish_state(vevor::run_step_text(st.power, st.run_step));
+      id(heater_room_temp).publish_state(st.room_temp);
+      id(heater_body_temp).publish_state(st.body_temp);
+      id(heater_voltage).publish_state(st.voltage);
+      id(heater_altitude).publish_state(st.altitude);
+      id(heater_active_level).publish_state(st.power ? static_cast<float>(st.level) : 0.0f);
+
+      // --- Errores ---
+      id(heater_error_code).publish_state(static_cast<float>(st.error_code));
+      id(heater_error_text).publish_state(vevor::error_text(st));
+      if (st.error_code != 0) {
+        ESP_LOGW("vevor", "El calefactor informa de un error: código %u (%s)",
+                 st.error_code, vevor::error_text(st));
+      }
+
+      // --- Sincronización de los controles con el estado real ---
+      id(heater_mode_code) = (st.mode == vevor::MODE_LEVEL) ? 1 : ((st.mode == vevor::MODE_THERMO) ? 2 : 0);
+      id(heater_temp_unit) = st.temp_unit;
+
+      if (const char *mode_text = vevor::mode_option_text(st.mode)) {
+        id(heater_mode_select).publish_state(mode_text);
+      }
+      if (st.mode == vevor::MODE_LEVEL) {
+        id(heater_level_number).publish_state(static_cast<float>(st.level));
+      }
+      if (st.mode == vevor::MODE_THERMO) {
+        id(heater_temp_number).publish_state(static_cast<float>(st.target_temp_c));
+      }
+      return 0.0f;
+
+  - platform: template
+    id: heater_room_temp
+    name: "Temperatura ambiente"
+    icon: "mdi:home-thermometer"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+
+  - platform: template
+    id: heater_body_temp
+    name: "Temperatura del cuerpo"
+    icon: "mdi:radiator"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 0
+
+  - platform: template
+    id: heater_voltage
+    name: "Voltaje"
+    icon: "mdi:car-battery"
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 1
+
+  - platform: template
+    id: heater_altitude
+    name: "Altitud"
+    icon: "mdi:summit"
+    unit_of_measurement: "m"
+    device_class: distance
+    accuracy_decimals: 0
+
+  - platform: template
+    id: heater_active_level
+    name: "Nivel actual"
+    icon: "mdi:fan"
+    accuracy_decimals: 0
+
+  - platform: template
+    id: heater_error_code
+    name: "Código de error"
+    icon: "mdi:alert-circle-outline"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+
+  - platform: wifi_signal
+    name: "Señal WiFi"
+    icon: "mdi:wifi"
+    entity_category: diagnostic
+    update_interval: 60s
+
+  - platform: uptime
+    name: "Tiempo encendido"
+    icon: "mdi:clock-outline"
+    entity_category: diagnostic
+
+binary_sensor:
+  - platform: template
+    id: heater_power_bin
+    name: "Calefactor encendido"
+    icon: "mdi:fire"
+
+  - platform: template
+    id: heater_ble_link
+    name: "BLE conectado"
+    icon: "mdi:bluetooth-connect"
+    device_class: connectivity
+    entity_category: diagnostic
+
+  - platform: template
+    id: heater_online
+    name: "Telemetría al día"
+    icon: "mdi:access-point-check"
+    device_class: connectivity
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: template
+    id: heater_run_status
+    name: "Estado de marcha"
+    icon: "mdi:fire"
+
+  - platform: template
+    id: heater_error_text
+    name: "Descripción del error"
+    icon: "mdi:alert-circle-outline"
+
+  - platform: template
+    id: heater_ble_state
+    name: "Estado BLE"
+    icon: "mdi:bluetooth"
+    entity_category: diagnostic
+
+  - platform: template
+    id: heater_protocol
+    name: "Protocolo detectado"
+    icon: "mdi:protocol"
+    entity_category: diagnostic
+
+  - platform: template
+    id: heater_last_frame
+    name: "Última trama recibida"
+    icon: "mdi:code-braces"
+    entity_category: diagnostic
+
+  - platform: wifi_info
+    ip_address:
+      name: "Dirección IP"
+      icon: "mdi:ip-network"
+      entity_category: diagnostic
+
+  - platform: version
+    name: "Versión ESPHome"
+    hide_timestamp: true
+    entity_category: diagnostic

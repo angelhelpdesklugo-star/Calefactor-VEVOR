@@ -1,0 +1,3 @@
+# Versión de ESPHome probada con estas configuraciones (2026.12.2).
+# Para actualizar: cambia la versión y ejecuta install.ps1 de nuevo.
+esphome==2026.12.2

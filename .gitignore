@@ -1,0 +1,12 @@
+# Entorno local y artefactos de compilación de ESPHome
+/.esphome/
+/.venv/
+/secrets.yaml
+__pycache__/
+*.pyc
+*.log
+
+# Binarios de las pruebas de host
+tests/host_test.exe
+tests/host_test
+tests/host_test.pdb
