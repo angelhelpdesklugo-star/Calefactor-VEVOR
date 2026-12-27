@@ -263,6 +263,8 @@ script:
           else:
             # La orden no salió (BLE caído): devuelve el interruptor al último
             # estado real conocido para no dejarlo en ON engañosamente.
+            # El retardo deja que termine antes la publicación optimista.
+            - delay: 100ms
             - if:
                 condition:
                   lambda: "return id(heater_last_power);"

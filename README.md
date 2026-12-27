@@ -173,7 +173,7 @@ La familia VEVOR/AirHeaterBLE usa normalmente:
 
 | Dato | Valor esperado |
 |---|---|
-| Nombre anunciado | `BYD-<MAC sin dos puntos><4 dígitos>` (p. ej. `BYD-3CAB72CB5667`) en muchos mandos; en otros `AirHeaterBLE` o sin nombre |
+| Nombre anunciado | `BYD-<MAC sin dos puntos><4 dígitos>` (p. ej. `BYD-AABBCC112233`) en muchos mandos; en otros `AirHeaterBLE` o sin nombre |
 | Servicio GATT | `0000ffe0-0000-1000-8000-00805f9b34fb` |
 | Característica | `0000ffe1-0000-1000-8000-00805f9b34fb` (Write + Notify) |
 | PIN por defecto | `1234` (sin *pairing* BLE; el PIN va dentro de los comandos) |
@@ -190,8 +190,8 @@ La familia VEVOR/AirHeaterBLE usa normalmente:
    no tiene módulo Bluetooth o está desconectado.
 3. Abre nRF Connect → **Scan**. Busca **`BYD-`** (el prefijo `BYD-` es el nombre
    del módulo del calefactor, no un coche) o `AirHeaterBLE`. En el formato
-   `BYD-3CAB72CB5667`, la MAC es `3C:AB:72:CB:56:67` (los 12 caracteres tras
-   `BYD-`); los 4 últimos dígitos (`5667`) coinciden con los que muestra el
+   `BYD-AABBCC112233`, la MAC es `AA:BB:CC:11:22:33` (los 12 caracteres tras
+   `BYD-`); los 4 últimos dígitos (`2233`) coinciden con los que muestra el
    mando. Comprueba que el dispositivo tiene el servicio `FFE0`. Si hay varios,
    el del calefactor será el que aparezca/desaparezca al apagarlo y encenderlo.
 4. Conéctate a él → pestaña **Client**. Comprueba que existen el servicio
@@ -226,7 +226,7 @@ BLE; son los bytes 2 y 3 de cada comando.
 - Usa el propio ESP32: el firmware registra en el log cada 5 s los anuncios BLE
   de dispositivos con nombre parecido a calefactor (`BYD-…`, `AirHeater…`,
   `Heater…`, `VEVOR…`):
-  `Anuncio BLE: nombre="BYD-3CAB72CB5667" MAC=3C:AB:72:CB:56:67 RSSI=-62 dBm`.
+  `Anuncio BLE: nombre="BYD-AABBCC112233" MAC=AA:BB:CC:11:22:33 RSSI=-62 dBm`.
   Con `secrets.yaml` aún sin MAC correcta, ejecuta
   `.\flash.ps1 vevor-heater-1.yaml -Port COM3` (o `esphome logs`) y mira los
   logs serie; allí verás la MAC. Después ponla en `secrets.yaml` y actualiza.
@@ -606,7 +606,7 @@ Resumen práctico de lo implementado en `vevor_heater.h`. Fuentes al final.
 |---|---|
 | Servicio | `0000ffe0-0000-1000-8000-00805f9b34fb` |
 | Característica | `0000ffe1-0000-1000-8000-00805f9b34fb` (Write + Notify) |
-| Nombre típico | `BYD-<MAC sin dos puntos><4 dígitos>` (p. ej. `BYD-3CAB72CB5667`) o `AirHeaterBLE` |
+| Nombre típico | `BYD-<MAC sin dos puntos><4 dígitos>` (p. ej. `BYD-AABBCC112233`) o `AirHeaterBLE` |
 | Conexiones | Solo una simultánea |
 | Cifrado de estado | XOR con la clave ASCII `password` (`70 61 73 73 77 6F 72 64`) repetida, solo en tramas de 48 bytes de las variantes cifradas |
 | Cifrado de comandos | **Ninguno**: los comandos siempre son 8 bytes `AA 55` en claro, incluso en calefactores cifrados |
@@ -850,7 +850,7 @@ ejecutar `esphome config`; `flash.ps1` compilará el resultado.
 | `Failed to connect to ESP32` / timeout al flashear | Mantén BOOT, pulsa EN, suelta BOOT y reintenta; baja la velocidad con `--upload_speed 115200`; prueba otro cable/puerto |
 | Error de compilación con rutas largas (`bits/c++config.h`, `cannot execute 'as'`) | Usa `flash.ps1` (fija `ESPHOME_ESP_IDF_PREFIX=C:\ESPHome\idf`) o define esa variable antes de `esphome run`; si cambiaste de ruta, borra la caché antigua de ESP-IDF y recompila |
 | La primera compilación tarda mucho o se corta la descarga | Es normal la primera vez (ESP-IDF + toolchain). Vuelve a ejecutar: la descarga se reanuda desde la caché. Comprueba Internet, proxy/firewall y espacio libre |
-| `BLE conectado` = OFF y no conecta | El calefactor debe estar encendido; MAC correcta en `secrets.yaml` (si el anuncio es `BYD-3CAB72CB5667`, la MAC es `3C:AB:72:CB:56:67`); la app Caseto/AirHeaterBLE debe estar cerrada a la fuerza y otros móviles con Bluetooth cerca apagados; acerca el ESP32; revisa logs (`BLE disconnected`, anuncios `ble_scan` con MAC). Si la pantalla del mando muestra `NULL` al consultar el nombre Bluetooth (Encendido + M 3 s), el mando no tiene módulo BLE operativo |
+| `BLE conectado` = OFF y no conecta | El calefactor debe estar encendido; MAC correcta en `secrets.yaml` (si el anuncio es `BYD-AABBCC112233`, la MAC es `AA:BB:CC:11:22:33`); la app Caseto/AirHeaterBLE debe estar cerrada a la fuerza y otros móviles con Bluetooth cerca apagados; acerca el ESP32; revisa logs (`BLE disconnected`, anuncios `ble_scan` con MAC). Si la pantalla del mando muestra `NULL` al consultar el nombre Bluetooth (Encendido + M 3 s), el mando no tiene módulo BLE operativo |
 | `Connection open error, status=133` en bucle | El calefactor no confirma el enlace BLE. (1) Reinicia el calefactor cortando la alimentación 12 V 10 s: su módulo Bluetooth puede quedarse "sordo" tras varios intentos fallidos. (2) Pon el ancho de canal de tu WiFi 2,4 GHz a 20 MHz en el router: un canal de 40 MHz sobre el canal 1 coincide con las frecuencias de anuncio BLE del calefactor. (3) Los YAML ya llevan `scan_parameters` con duty bajo (30/320 ms); el escaneo al 100 % por defecto ahoga la WiFi y estorba a las conexiones. (4) Si persiste, compila con `framework: type: arduino` (pila BLE usada por los proyectos de la comunidad que funcionan con estos calefactores) |
 | La conexión BLE cae de vez en cuando (`reason 0x08`) y vuelve sola | Normal con WiFi y BLE compartiendo el mismo radio. El firmware reconecta automáticamente en unos 5 s; es habitual que el primer reintento tras la caída falle con `status=133` (el módulo del calefactor necesita un momento) y conecte al segundo. La telemetría se reanuda sola; no hay que hacer nada |
 | `Temperatura del cuerpo` 0 °C y `Voltaje` 0 V con el calefactor en standby | Es lo que reporta el calefactor apagado en la trama AA66 (bytes de carcasa y voltaje a cero). Al encenderlo pasan a valores reales |
